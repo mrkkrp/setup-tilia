@@ -1,3 +1,7 @@
+## Unreleased
+
+* Install Tilia 0.2.0.0 by default.
+
 ## setup-tilia v3
 
 * Install Tilia 0.1.0.0 by default.
