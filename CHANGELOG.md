@@ -1,4 +1,4 @@
-## Unreleased
+## setup-tilia v4
 
 * Install Tilia 0.2.0.0 by default.
 
