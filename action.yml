@@ -29,7 +29,8 @@ outputs:
     description: 'The version that was installed, without a leading "v".'
   cache-hit:
     description: >
-      "true" if every cached directory was restored from an exact match.
+      "true" if the caches were restored from a run with the same project
+      files.
 runs:
   using: 'node24'
   main: 'dist/index.js'

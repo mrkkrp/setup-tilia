@@ -31,6 +31,12 @@ as `cabal path --compiler-info` reports it, and a hash of `cabal.project`,
 `cabal.project.freeze` and every `*.cabal` file. The compiler is left out
 when cabal cannot find one.
 
+A run restores the newest save made with the same project files, or else
+the newest made on the same runner with the same compiler. It saves again
+only where it added files, such as the sources of a dependency's new
+release, so that the caches keep up with Hackage without being written on
+every run.
+
 ## Inputs
 
 | Input | Default | Meaning |
@@ -45,7 +51,7 @@ when cabal cannot find one.
 | --- | --- |
 | `tilia-path` | The full path of the installed executable. |
 | `version` | The version that was installed. |
-| `cache-hit` | `true` if every cached directory came back from an exact match. |
+| `cache-hit` | `true` if the caches came back from a run with the same project files. |
 
 ## Platforms
 

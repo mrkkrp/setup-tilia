@@ -40,6 +40,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+const crypto = __importStar(__nccwpck_require__(76982));
 const fs = __importStar(__nccwpck_require__(79896));
 const os = __importStar(__nccwpck_require__(70857));
 const path = __importStar(__nccwpck_require__(16928));
@@ -54,10 +55,11 @@ const tool_cache = __importStar(__nccwpck_require__(33472));
 const DEFAULT_TILIA_VERSION = '0.2.0.1';
 const TOOL = 'tilia';
 const REPOSITORY = 'mrkkrp/tilia';
-// The files that decide what Tilia will have to read. Its own cache is
-// keyed on the dependencies it resolved fixities from, and the package
-// cache holds the sources of those same dependencies, so both turn over
-// exactly when one of these changes.
+// The files that decide most of what Tilia will have to read. Its own
+// cache is keyed on the dependencies it resolved fixities from, and the
+// package cache holds the sources of those same dependencies, so both turn
+// over when one of these changes. A new release of a dependency changes
+// them too, which is why a run that adds to them saves them again.
 const FINGERPRINTED = ['cabal.project', 'cabal.project.freeze', '**/*.cabal'];
 /** The release asset for the machine this is running on. */
 function assetFor(version) {
@@ -219,12 +221,16 @@ async function cacheable() {
     return { paths: found, compiler };
 }
 /**
- * What to file the caches under.
+ * What to file the caches under: the prefix of every key a run with these
+ * project files saves, and the prefixes to restore by, best first.
+ *
+ * A save appends a digest of what it holds to the prefix, since a key
+ * cannot be written twice and the caches have to be saved again as they
+ * grow. Restoring by prefix then takes the newest save.
  *
  * The compiler is part of it because both directories fill up with what
  * that compiler's build plan needs, so jobs of a matrix over compilers
- * would otherwise share one key: the first of them to finish would save
- * the cache and the rest would restore it and never get to save their own.
+ * would otherwise restore each other's caches.
  */
 async function cacheKeys(prefix, version, compiler) {
     const fingerprint = await glob.hashFiles(FINGERPRINTED.join('\n'));
@@ -235,12 +241,28 @@ async function cacheKeys(prefix, version, compiler) {
         process.arch,
         ...(compiler ? [compiler] : []),
     ].join('-');
+    // A fingerprint of nothing means the project names no packages, which
+    // is unusual but not an error; the key stays well-formed either way.
+    const saveKey = `${forThisRunner}-${fingerprint || 'no-packages'}`;
     return {
-        // A fingerprint of nothing means the project names no packages, which
-        // is unusual but not an error; the key stays well-formed either way.
-        key: `${forThisRunner}-${fingerprint || 'no-packages'}`,
-        restoreKeys: [`${forThisRunner}-`],
+        saveKey,
+        restoreKeys: [`${saveKey}-`, `${forThisRunner}-`],
     };
+}
+/**
+ * A digest of which files the cached directories hold, by path alone.
+ *
+ * Paths rather than contents, since Tilia rewrites a few small files on
+ * every run, such as when it last solved a build plan, while what is worth
+ * saving again—a package read or a tarball fetched for the first time—
+ * always adds files.
+ */
+async function listing(paths) {
+    const globber = await glob.create(paths.join('\n'), {
+        matchDirectories: false,
+    });
+    const files = (await globber.glob()).sort();
+    return crypto.createHash('sha256').update(files.join('\n')).digest('hex');
 }
 async function setUp() {
     const asked = core.getInput('version');
@@ -276,44 +298,49 @@ async function setUp() {
         core.setOutput('cache-hit', 'false');
         return;
     }
-    const { key, restoreKeys } = await cacheKeys(prefix, version, compiler);
+    const { saveKey, restoreKeys } = await cacheKeys(prefix, version, compiler);
     let matched;
     try {
-        matched = await cache.restoreCache(paths.slice(), key, restoreKeys);
+        // The first restore key doubles as the primary key, which nothing is
+        // ever saved under, so that the newest save by prefix is what comes
+        // back.
+        matched = await cache.restoreCache(paths.slice(), restoreKeys[0], restoreKeys);
     }
     catch (error) {
         core.warning(`Could not read the cache: ${error.message}`);
         core.setOutput('cache-hit', 'false');
         return;
     }
-    const exact = matched === key;
     const directories = paths.filter((p) => !p.startsWith('!')).length;
     core.info(matched
         ? `Restored ${directories} director${directories === 1 ? 'y' : 'ies'} from ${matched}`
         : 'Nothing cached yet for this project');
-    core.setOutput('cache-hit', exact ? 'true' : 'false');
+    core.setOutput('cache-hit', matched?.startsWith(restoreKeys[0]) ? 'true' : 'false');
     core.saveState('paths', JSON.stringify(paths));
-    core.saveState('key', key);
-    core.saveState('matched', matched ?? '');
+    core.saveState('key', saveKey);
+    core.saveState('listing', await listing(paths));
 }
 /**
- * Save what the run filled in, once it is over.
+ * Save what the run added, once it is over.
  *
- * Skipped on an exact hit, where saving would be refused anyway: a key that
- * is already there cannot be written again.
+ * Skipped where the run added no files, which is most runs: saving would
+ * only write what was restored again under another key.
  */
 async function tearDown() {
     const stored = core.getState('paths');
-    const key = core.getState('key');
-    if (!stored || !key) {
+    const saveKey = core.getState('key');
+    if (!stored || !saveKey) {
         return;
     }
-    if (core.getState('matched') === key) {
-        core.info(`Nothing to save: ${key} was restored exactly`);
+    const paths = JSON.parse(stored);
+    const now = await listing(paths);
+    if (now === core.getState('listing')) {
+        core.info('Nothing to save: the run added no files to the caches');
         return;
     }
+    const key = `${saveKey}-${now.slice(0, 16)}`;
     try {
-        await cache.saveCache(JSON.parse(stored), key);
+        await cache.saveCache(paths, key);
         core.info(`Saved ${key}`);
     }
     catch (error) {

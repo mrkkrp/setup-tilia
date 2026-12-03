@@ -1,3 +1,11 @@
+## Unreleased
+
+* Save the caches again whenever a run adds files to them, rather than
+  only when the project's files change. New releases of dependencies used
+  to be downloaded and read again on every run until the next change to a
+  `.cabal` file. `cache-hit` is now `true` when the caches come from a run
+  with the same project files.
+
 ## setup-tilia v5
 
 * Install Tilia 0.2.0.1 by default.
