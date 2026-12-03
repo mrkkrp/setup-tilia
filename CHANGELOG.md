@@ -1,4 +1,4 @@
-## Unreleased
+## setup-tilia v6
 
 * Save the caches again whenever a run adds files to them, rather than
   only when the project's files change. New releases of dependencies used
