@@ -1,4 +1,4 @@
-## Unreleased
+## setup-tilia v7
 
 * Install Tilia 0.3.0.0 by default.
 * Do not fail where there is no `cabal` on `PATH`; the action meant to
