@@ -1,3 +1,7 @@
+## Unreleased
+
+* Install Tilia 0.3.0.0 by default.
+
 ## setup-tilia v6
 
 * Save the caches again whenever a run adds files to them, rather than
