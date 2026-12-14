@@ -80,107 +80,102 @@ async function provision(version: string): Promise<string> {
 }
 
 /**
- * Where Tilia keeps what it has worked out about a package's fixities.
- *
- * The same directory the `directory` package would hand it: the XDG cache
- * directory everywhere but Windows, and the local application data
- * directory there.
+ * The directory the `directory` package gives Tilia and cabal as the XDG
+ * cache directory: `XDG_CACHE_HOME` or `~/.cache`, and the local
+ * application data directory on Windows.
  */
-function ownCacheDirectory(): string | undefined {
+function cacheHome(): string | undefined {
   if (process.platform === 'win32') {
-    const local = process.env['LOCALAPPDATA'];
-    return local ? path.join(local, TOOL) : undefined;
+    return process.env['LOCALAPPDATA'];
   }
   const xdg = process.env['XDG_CACHE_HOME'];
-  const root = xdg ? xdg : path.join(os.homedir(), '.cache');
-  return path.join(root, TOOL);
+  return xdg ? xdg : path.join(os.homedir(), '.cache');
 }
 
-/** What cabal says about the machine and the project. */
-interface CabalAnswers {
-  /**
-   * Where cabal keeps the source tarballs of everything it has downloaded.
-   *
-   * Asked of cabal rather than worked out, because the answer differs by
-   * platform and has moved once on Unix: it is `C:\cabal\packages` on a
-   * GitHub Windows runner, under the XDG cache directory on a current Unix
-   * cabal, and in `~/.cabal` on an older one. Tilia reads this directory to
-   * learn the fixities of operators belonging to packages that were planned
-   * but never installed.
-   */
-  packages?: string;
-  /**
-   * The compiler the project is built with, as in `ghc-9.12.4`.
-   *
-   * Asked of cabal rather than of the `ghc` on `PATH`, because a project
-   * can name another one with `with-compiler`.
-   */
-  compiler?: string;
+/** Where Tilia keeps what it has worked out about a package's fixities. */
+function ownCacheDirectory(): string | undefined {
+  const home = cacheHome();
+  return home ? path.join(home, TOOL) : undefined;
 }
 
 /**
- * Ask cabal for its package cache and for the project's compiler.
+ * The last line a program prints, or undefined where it is not on `PATH`
+ * or fails.
  *
- * Both are undefined where there is no cabal to ask, which is a perfectly
- * ordinary state for a job that has not set up a Haskell toolchain yet.
- * Where cabal cannot find a compiler it will not answer about one at all,
- * so the package cache is then asked for on its own.
+ * The last line because a cabal that finds no configuration file writes one
+ * and says so first, on the same stream it answers on.
  */
-async function askCabal(): Promise<CabalAnswers> {
-  const both = await cabalPath(['--remote-repo-cache', '--compiler-info']);
-  if (both) {
-    return {
-      packages: both.get('remote-repo-cache'),
-      compiler: both.get('compiler-id'),
-    };
-  }
-  const alone = await cabalPath(['--remote-repo-cache']);
-  return { packages: alone?.get('remote-repo-cache') };
-}
-
-/**
- * Run `cabal path` with the given flags and read its answers by key.
- *
- * Undefined if cabal could not be run or refused.
- */
-async function cabalPath(
-  flags: string[]
-): Promise<Map<string, string> | undefined> {
+async function lastLineOf(
+  program: string,
+  args: string[]
+): Promise<string | undefined> {
   let spoken = '';
-  const code = await exec.exec('cabal', ['path', ...flags], {
-    ignoreReturnCode: true,
-    silent: true,
-    listeners: {
-      stdout: (data: Buffer) => {
-        spoken += data.toString();
+  let code: number;
+  try {
+    code = await exec.exec(program, args, {
+      ignoreReturnCode: true,
+      silent: true,
+      listeners: {
+        stdout: (data: Buffer) => {
+          spoken += data.toString();
+        },
       },
-    },
-  });
-  if (code !== 0) {
+    });
+  } catch {
+    // Thrown where the program is not on PATH at all.
     return undefined;
   }
-  // A cabal that finds no configuration file writes one and says so first,
-  // on the same stream it answers on. Asked one thing, it answers with the
-  // bare value on the last line; asked several, with a `key: value` line
-  // for each.
   const lines = spoken
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== '');
-  const answers = new Map<string, string>();
-  if (flags.length === 1) {
-    if (lines.length > 0) {
-      answers.set(flags[0].replace(/^--/, ''), lines[lines.length - 1]);
-    }
-    return answers;
+  return code === 0 && lines.length > 0 ? lines[lines.length - 1] : undefined;
+}
+
+/**
+ * The compiler Tilia consults, as in `ghc-9.12.4`: the `ghc` on `PATH`,
+ * whatever `with-compiler` the project names.
+ */
+async function compiler(): Promise<string | undefined> {
+  const version = await lastLineOf('ghc', ['--numeric-version']);
+  return version ? `ghc-${version}` : undefined;
+}
+
+/**
+ * Where cabal keeps what it downloads from each repository, and where
+ * Tilia downloads the source tarballs it reads.
+ *
+ * Asked of cabal where there is one, since its configuration can move the
+ * directory and Tilia reads that configuration too. Without cabal it is
+ * where Tilia looks then: under `CABAL_DIR` where that is set, or else in
+ * the first of the places cabal has kept it that holds Hackage's index,
+ * the platform's own default where none does.
+ */
+async function packageCache(): Promise<string | undefined> {
+  const asked = await lastLineOf('cabal', ['path', '--remote-repo-cache']);
+  if (asked) {
+    return asked;
   }
-  for (const line of lines) {
-    const answer = /^([a-z-]+): (.*)$/.exec(line);
-    if (answer) {
-      answers.set(answer[1], answer[2]);
-    }
+  const cabalDir = process.env['CABAL_DIR'];
+  if (cabalDir) {
+    return path.join(cabalDir, 'packages');
   }
-  return answers;
+  const home = cacheHome();
+  const inXdg = home ? [path.join(home, 'cabal', 'packages')] : [];
+  const appData =
+    process.platform === 'win32'
+      ? process.env['APPDATA']
+      : path.join(os.homedir(), '.cabal');
+  const inAppData = appData ? [path.join(appData, 'packages')] : [];
+  const places =
+    process.platform === 'win32'
+      ? [...inAppData, ...inXdg]
+      : [...inXdg, ...inAppData];
+  return (
+    places.find((place) =>
+      fs.existsSync(path.join(place, 'hackage.haskell.org', '01-index.tar'))
+    ) ?? places[0]
+  );
 }
 
 /**
@@ -198,25 +193,32 @@ async function cacheable(): Promise<{
   } else {
     core.warning('Could not work out where Tilia keeps its own cache');
   }
-  const { packages, compiler } = await askCabal();
+  const packages = await packageCache();
   if (packages) {
     // What each repository holds rather than the directory itself, since a
     // directory is archived whole and no `!` pattern takes anything out of
     // it. Hackage's index is then left out, and with it the security
-    // metadata that vouches for it: the index is most of the package cache
-    // and is no use to Tilia, and the metadata without it would convince
+    // metadata that vouches for it: Tilia downloads an index only where
+    // there is none and never refreshes it, so a restored one would stay as
+    // old as the first save, and it could replace the one `cabal update`
+    // has just fetched. The metadata without the index would convince
     // `cabal update` that there is nothing to fetch.
     found.push(path.join(packages, '*', '*'));
     found.push(`!${path.join(packages, '*', '01-index.*')}`);
     found.push(`!${path.join(packages, '*', '*.json')}`);
   } else {
+    core.warning("Could not work out where cabal's package cache is");
+  }
+  const ghc = await compiler();
+  if (!ghc) {
     core.info(
-      'No cabal on PATH, so the package cache is not being cached. Run ' +
-        'haskell-actions/setup before this action to have it, and to let ' +
-        'Tilia resolve fixities from dependency sources at all.'
+      'No ghc on PATH, so Tilia will read the packages that come with GHC ' +
+        'from their sources on Hackage, where it cannot find every fixity ' +
+        'they declare. Run haskell-actions/setup before this action to ' +
+        'have the GHC the project builds with.'
     );
   }
-  return { paths: found, compiler };
+  return { paths: found, compiler: ghc };
 }
 
 /**

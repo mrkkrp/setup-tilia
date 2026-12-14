@@ -1,6 +1,13 @@
 ## Unreleased
 
 * Install Tilia 0.3.0.0 by default.
+* Do not fail where there is no `cabal` on `PATH`; the action meant to
+  carry on without caching the package cache there.
+* Cache the package cache where there is no `cabal` too, in the directory
+  Tilia uses then, since Tilia 0.3 downloads into it itself.
+* Key the caches on the version of the `ghc` on `PATH`, which is the
+  compiler Tilia consults, rather than the compiler cabal would build the
+  project with.
 
 ## setup-tilia v6
 

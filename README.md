@@ -14,6 +14,12 @@ the two directories it reads.
 - run: tilia check
 ```
 
+Tilia does not need cabal, but it does need the GHC the project builds
+with: it reads the fixities of `base` and the other packages that come with
+GHC from that compiler's own interface files. Without a `ghc` on `PATH` it
+reads their sources on Hackage instead, where it cannot find every fixity
+they declare.
+
 ## What is cached
 
 Two directories, restored before the job and saved after it:
@@ -21,15 +27,20 @@ Two directories, restored before the job and saved after it:
 - **Tilia's own cache**, holding what it has already worked out about each
   package's operators. `~/.cache/tilia`, or `%LOCALAPPDATA%\tilia` on
   Windows.
-- **Cabal's package cache**, holding the source tarballs that Tilia reads.
-  Its location differs by platform and has moved once on Unix, so this
-  action asks `cabal path --remote-repo-cache` rather than guessing. Skipped
-  when there is no `cabal` to ask.
+- **Cabal's package cache**, where Tilia downloads the source tarballs it
+  reads, as cabal does. Where there is a `cabal`, this action asks it with
+  `cabal path --remote-repo-cache`, since its configuration can move the
+  directory. Without one it takes the directory Tilia uses then:
+  `$CABAL_DIR/packages`, or else `~/.cache/cabal/packages`
+  (`%APPDATA%\cabal\packages` on Windows). Hackage's index is left out:
+  Tilia downloads one only where there is none and never refreshes it, so a
+  cached index would stay as old as the first save, while the one
+  `cabal update` fetches is fresh.
 
-Both are keyed on the version of Tilia, the runner, the project's compiler
-as `cabal path --compiler-info` reports it, and a hash of `cabal.project`,
-`cabal.project.freeze` and every `*.cabal` file. The compiler is left out
-when cabal cannot find one.
+Both are keyed on the version of Tilia, the runner, the version of the
+`ghc` on `PATH`, which is the compiler Tilia consults, and a hash of
+`cabal.project`, `cabal.project.freeze` and every `*.cabal` file. The
+compiler is left out when there is no `ghc`.
 
 A run restores the newest save made with the same project files, or else
 the newest made on the same runner with the same compiler. It saves again
