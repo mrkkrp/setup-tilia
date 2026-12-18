@@ -1,4 +1,4 @@
-## Unreleased
+## setup-tilia v8
 
 * Install Tilia 0.3.1.0 by default.
 
